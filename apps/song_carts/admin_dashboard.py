@@ -4,6 +4,7 @@ from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 
 from apps.song_carts.services import submission_overview
+from apps.song_carts.services.delete_submission import can_delete_submission
 
 
 def show_submissions(request, context):
@@ -23,6 +24,13 @@ def show_submissions(request, context):
         detail_url = reverse(
             "admin:song_carts_songcart_change", args=[submission.id],
         )
+        links = format_html('<a href="{}" class="underline">View details</a>', detail_url)
+        if can_delete_submission(request.user, status=submission.status):
+            delete_url = reverse("admin:song_carts_songcart_delete", args=[submission.id])
+            links = format_html(
+                '<div class="flex flex-wrap gap-3">{}'
+                '<a href="{}" class="underline">Delete</a></div>', links, delete_url,
+            )
         label = render_to_string("unfold/helpers/label.html", {
             "text": submission.status.capitalize(),
             "type": {
@@ -45,9 +53,7 @@ def show_submissions(request, context):
             submission.submitted_at.strftime("%b %d, %Y %H:%M")
             if submission.submitted_at else "Not submitted",
             mark_safe(label),
-            format_html(
-                '<a href="{}" class="underline">View details</a>', detail_url,
-            ),
+            links,
         ])
     context.update(
         title="Submissions",
