@@ -12,8 +12,14 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.song_carts.models import (
-    CartStatus, EmailKind, NotificationStatus, ServiceSection, SongCart, SubmissionEmail,
+    CartStatus,
+    EmailKind,
+    NotificationStatus,
+    ServiceSection,
+    SongCart,
+    SubmissionEmail,
 )
+
 from .access import TECHNICAL_TEAM, _require_active, _require_team
 from .prepare_lyrics import _format_sections, _read_sections
 
@@ -82,6 +88,11 @@ def _queue_email(
 
 @transaction.atomic
 def _deliver_email(email_id: int) -> bool:
+    # Lock the cart before its email, matching submission deletion's lock order.
+    cart_id = SubmissionEmail.objects.filter(pk=email_id).values("cart_id")
+    cart = SongCart.objects.select_for_update().filter(pk__in=cart_id).first()
+    if cart is None:
+        return False
     email = SubmissionEmail.objects.select_for_update().get(pk=email_id)
     if email.status == NotificationStatus.SENT:
         return True

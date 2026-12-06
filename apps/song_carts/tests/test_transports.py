@@ -2,14 +2,18 @@ import re
 from datetime import date
 from uuid import uuid4
 
-from django.contrib.auth.models import Group
+from django.contrib.auth.models import Group, Permission
 from django.core import mail
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from apps.accounts.models import User
 from apps.song_carts.models import (
-    CartComment, CartStatus, SongCart, SongCartItem, SubmissionEmail,
+    CartComment,
+    CartStatus,
+    SongCart,
+    SongCartItem,
+    SubmissionEmail,
 )
 
 
@@ -122,6 +126,73 @@ class SubmissionTransportTests(TestCase):
 
         self.assertEqual(response.status_code, 403)
         self.assertEqual(SongCart.objects.get(pk=self.cart.id).status, CartStatus.PENDING)
+
+    def test_dashboard_links_directly_to_pending_deletion(self):
+        self.team.user_permissions.add(Permission.objects.get(
+            content_type__app_label="song_carts", codename="delete_songcart",
+        ))
+        self.client.force_login(self.team)
+        url = reverse("admin:song_carts_songcart_delete", args=[self.cart.id])
+
+        response = self.client.get(reverse("admin:index"))
+
+        self.assertContains(response, f'href="{url}"')
+        self.cart.refresh_from_db()
+        self.assertEqual(self.cart.status, CartStatus.PENDING)
+
+    def test_admin_delete_confirmation_keeps_pending_submission_until_post(self):
+        self.team.user_permissions.add(Permission.objects.get(
+            content_type__app_label="song_carts", codename="delete_songcart",
+        ))
+        self.client.force_login(self.team)
+        url = reverse("admin:song_carts_songcart_delete", args=[self.cart.id])
+
+        response = self.client.get(url)
+
+        self.assertContains(response, 'name="post"')
+        self.assertContains(response, "Fixture Song")
+        self.cart.refresh_from_db()
+        self.assertEqual(self.cart.status, CartStatus.PENDING)
+
+    def test_admin_can_delete_draft_or_pending_submission(self):
+        self.team.user_permissions.add(Permission.objects.get(
+            content_type__app_label="song_carts", codename="delete_songcart",
+        ))
+        self.client.force_login(self.team)
+        draft = SongCart.objects.create(owner=self.owner, service_date=date(2026, 11, 1))
+        for cart in (draft, self.cart):
+            with self.subTest(status=cart.status):
+                url = reverse("admin:song_carts_songcart_delete", args=[cart.id])
+
+                response = self.client.post(url, {"post": "yes"})
+
+                self.assertEqual(response.status_code, 302)
+                self.assertFalse(SongCart.objects.filter(pk=cart.id).exists())
+                self.assertFalse(SongCartItem.objects.filter(cart_id=cart.id).exists())
+
+    def test_admin_cannot_delete_confirmed_or_rejected_submission(self):
+        self.team.user_permissions.add(Permission.objects.get(
+            content_type__app_label="song_carts", codename="delete_songcart",
+        ))
+        self.client.force_login(self.team)
+        url = reverse("admin:song_carts_songcart_delete", args=[self.cart.id])
+        for status in (CartStatus.CONFIRMED, CartStatus.REJECTED):
+            with self.subTest(status=status):
+                SongCart.objects.filter(pk=self.cart.id).update(status=status)
+
+                response = self.client.post(url, {"post": "yes"})
+
+                self.assertEqual(response.status_code, 403)
+                self.assertTrue(SongCart.objects.filter(pk=self.cart.id, status=status).exists())
+
+    def test_staff_without_delete_permission_cannot_delete_submission(self):
+        self.client.force_login(self.team)
+        url = reverse("admin:song_carts_songcart_delete", args=[self.cart.id])
+
+        response = self.client.post(url, {"post": "yes"})
+
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(SongCart.objects.filter(pk=self.cart.id).exists())
 
     def test_comment_create_is_owner_scoped(self):
         self.client.force_login(self.other)

@@ -11,6 +11,10 @@ from apps.song_carts.admin_views import (
 )
 from apps.song_carts.models import SongCart, SongCartItem
 from apps.song_carts.services import is_technical_team, read_submission_for_admin
+from apps.song_carts.services.delete_submission import (
+    can_delete_submission,
+    delete_submission,
+)
 
 
 class SongCartItemInline(TabularInline):
@@ -94,4 +98,7 @@ class SongCartAdmin(ModelAdmin):
         return False
 
     def has_delete_permission(self, request, obj=None):
-        return False
+        return can_delete_submission(request.user, status=obj.status if obj else None)
+
+    def delete_model(self, request, obj):
+        delete_submission(obj.id, user=request.user)
